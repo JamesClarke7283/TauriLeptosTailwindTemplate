@@ -19,10 +19,14 @@ cargo install --locked trunk --version '=0.22.2'
 ```
 
 Install Rust via rustup and the [Tauri desktop system prerequisites](https://v2.tauri.app/start/prerequisites/)
-for your operating system. `rust-toolchain.toml` specifies Rust stable and the
+for your operating system. The Leptos 0.9.0-rc2 frontend requires Rust 1.88
+or newer. `rust-toolchain.toml` selects stable Rust and the
 `wasm32-unknown-unknown` target. Trunk uses the Tailwind CSS v4 CLI from
 `PATH` when available and fetches the standalone CLI when needed.
 Node.js and npm are unnecessary.
+
+If you use the VS Code formatter configured in this repository, install it
+with `cargo install --locked leptosfmt`.
 
 ## Running
 

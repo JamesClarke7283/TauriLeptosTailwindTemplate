@@ -1,5 +1,6 @@
 use futures::StreamExt;
 use leptos::prelude::*;
+use leptos::task::spawn_local_scoped_with_cancellation;
 use serde::{Deserialize, Serialize};
 use tauri_wasm_rs::api::core::invoke;
 use tauri_wasm_rs::api::event;
@@ -26,9 +27,7 @@ pub struct GenericEventRes {
 }
 
 async fn greet(name: String) -> String {
-    invoke("greet", &GreetCmdArgs { name })
-        .await
-        .unwrap()
+    invoke("greet", &GreetCmdArgs { name }).await.unwrap()
 }
 
 async fn listen_on_greet_event() -> String {
@@ -57,24 +56,24 @@ async fn listen_on_generic_event(event_writer: WriteSignal<Vec<GenericEventRes>>
 #[component]
 pub fn Counter(value: ReadSignal<i32>, set_value: WriteSignal<i32>) -> impl IntoView {
     view! {
-        <div class="flex items-center space-x-4 p-4"> 
-            <button 
-                on:click=move |_| set_value.set(0) 
+        <div class="flex items-center space-x-4 p-4">
+            <button
+                on:click=move |_| set_value(0)
                 class="bg-gray-200 hover:bg-gray-300 text-gray-800 font-semibold py-2 px-4 rounded-md"
             >
                 "Clear"
             </button>
-            <button 
-                on:click=move |_| set_value.update(|value| *value -= 1) 
+            <button
+                on:click=move |_| set_value.update(|value| *value -= 1)
                 class="bg-red-500 hover:bg-red-600 text-white font-semibold py-2 px-4 rounded-md"
             >
                 "-1"
             </button>
-            <span class="text-xl font-bold">
-                "Value: " {move || value.get().to_string()} "!"
-            </span>
+            <output class="text-xl font-bold">
+                "Value: " {value} "!"
+            </output>
             <button
-                on:click=move |_| set_value.update(|value| *value += 1) 
+                on:click=move |_| set_value.update(|value| *value += 1)
                 class="bg-green-500 hover:bg-green-600 text-white font-semibold py-2 px-4 rounded-md"
             >
                 "+1"
@@ -83,17 +82,18 @@ pub fn Counter(value: ReadSignal<i32>, set_value: WriteSignal<i32>) -> impl Into
     }
 }
 
-
 #[component]
-pub fn Greeting(msg: ReadSignal<String>, greet_event_msg: ReadSignal<String>) -> impl IntoView {
+pub fn Greeting(
+    #[prop(into)] msg: Signal<String>,
+    #[prop(into)] greet_event_msg: Signal<String>,
+) -> impl IntoView {
     view! {
-        <div class="p-4"> 
+        <div class="p-4">
             <p class="text-lg">{msg}</p>
             <p class="italic">{greet_event_msg}</p>
         </div>
     }
 }
-
 
 #[component]
 pub fn GenericEvents(
@@ -103,60 +103,56 @@ pub fn GenericEvents(
     set_event_counter: WriteSignal<u16>,
 ) -> impl IntoView {
     view! {
-        <div class="p-6 border border-gray-200 rounded-md shadow-sm"> 
-            <button 
+        <div class="p-6 border border-gray-200 rounded-md shadow-sm">
+            <button
                 on:click=move |_| {
-                    emit_event_action.dispatch(event_counter.get());
-                    set_event_counter.set(event_counter.get() + 1);
+                    let num = event_counter.get_untracked();
+                    emit_event_action.dispatch(num);
+                    set_event_counter(num + 1);
                 }
                 class="bg-blue-500 hover:bg-blue-600 text-white font-semibold py-2 px-4 rounded-md"
             >
                 "Emit Generic Event"
             </button>
 
-            <ul class="list-disc list-inside ml-6 mt-4"> 
-                <For each=move || event_vec.get().clone() key=|e| e.num  children=move |e: GenericEventRes| {
-                    view! {
-                        <li class="my-2">{e.message.clone()}</li> 
-                    }
-                } />
+            <ul class="list-disc list-inside ml-6 mt-4">
+                <For each=event_vec key=|event| event.num let(event)>
+                    <li class="my-2">{event.message}</li>
+                </For>
             </ul>
         </div>
     }
 }
 
-
 #[component]
 pub fn SimpleCounter(name: String) -> impl IntoView {
     let (value, set_value) = signal(0);
-    // Greet event, will clean-up once event is received.
-    let (greet_event_msg, set_greet_event_msg) =
-        signal("No `greet-event` from Tauri.".to_string());
-    let greet_event_resource = AsyncDerived::new_unsync(move || listen_on_greet_event());
-    Effect::new(move |_| {
-        set_greet_event_msg.set(
-            greet_event_resource
-                .get()
-                .unwrap_or("Waiting for `greet-event` from Tauri.".to_string()),
-        );
-    });
-    // Generic event, listening constantly.
-    let (event_counter, set_event_counter) = signal(1u16);
-    let (event_vec, set_event_vec) = signal::<Vec<GenericEventRes>>(vec![]);
-    let emit_event_action = Action::new_unsync(|num: &u16| emit_generic_event(*num));
-    AsyncDerived::new_unsync(move || listen_on_generic_event(set_event_vec));
-    // Greet command response
-    let greet_resource = AsyncDerived::new_unsync(move || greet(name.to_owned()));
-    let (msg, set_msg) = signal("".to_string());
-    Effect::new(move |_| {
-        set_msg.set(greet_resource.get().unwrap_or_else(|| "".to_string()));
+
+    // Start listening before the greet command emits its event.
+    let greet_event = AsyncDerived::new_unsync(listen_on_greet_event);
+    let greeting = AsyncDerived::new_unsync(move || greet(name.clone()));
+    let msg = Signal::derive(move || greeting.get().unwrap_or_default());
+    let greet_event_msg = Signal::derive(move || {
+        greet_event
+            .get()
+            .unwrap_or_else(|| "Waiting for `greet-event` from Tauri.".to_string())
     });
 
+    let (event_counter, set_event_counter) = signal(1u16);
+    let (event_vec, set_event_vec) = signal(Vec::new());
+    let emit_event_action = Action::new_unsync(|num: &u16| emit_generic_event(*num));
+    spawn_local_scoped_with_cancellation(listen_on_generic_event(set_event_vec));
+
     view! {
-        <div class="container mx-auto max-w-md p-8 bg-white rounded-lg shadow-md"> 
+        <div class="container mx-auto max-w-md p-8 bg-white rounded-lg shadow-md">
             <Counter value=value set_value=set_value />
             <Greeting msg=msg greet_event_msg=greet_event_msg />
-            <GenericEvents event_vec=event_vec emit_event_action=emit_event_action event_counter=event_counter set_event_counter=set_event_counter />
+            <GenericEvents
+                event_vec=event_vec
+                emit_event_action=emit_event_action
+                event_counter=event_counter
+                set_event_counter=set_event_counter
+            />
         </div>
     }
 }
